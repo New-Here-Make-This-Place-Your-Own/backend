@@ -3,6 +3,36 @@ from datetime import date, datetime
 from pydantic import BaseModel
 
 
+class OnboardingRequest(BaseModel):
+    first_name: str
+    last_name: str
+    date_of_birth: date
+
+    # Either provide place_name + place_country + latitude + longitude
+    # together (the client already has these from a tapped typeahead
+    # result — no server-side geocoding needed), OR provide just
+    # latitude + longitude alone (the GPS auto-detect path — the server
+    # reverse-geocodes to get a display name).
+    place_name: str | None = None
+    place_country: str | None = None
+    latitude: float
+    longitude: float
+
+    interests: list[str] = []
+
+
+class OnboardingResponse(BaseModel):
+    city_id: str
+    city_name: str
+    city_status: str  # 'initializing' | 'ready' | 'failed'
+
+
+class CityStatusResponse(BaseModel):
+    id: str
+    name: str
+    status: str
+
+
 class DailyQuestOut(BaseModel):
     id: str
     prompt: str

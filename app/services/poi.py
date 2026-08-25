@@ -1,0 +1,102 @@
+"""
+Populates a city's persistent POI dataset. Runs once per city, triggered
+async from onboarding (or POST /cities), not on every curator quest
+request.
+
+Per the spec: target ~100 POIs within a 60km radius. Grid-based collection
+(splitting the radius into sub-cells and merging results) is explicitly
+deferred until we know Overpass actually needs it for coverage — a single
+query is simpler and sufficient to start.
+"""
+
+import logging
+
+import asyncpg
+
+from app.clients.places import PlaceCandidate, PlacesClient
+
+logger = logging.getLogger(__name__)
+
+_SEARCH_RADIUS_M = 60_000
+_TARGET_POI_COUNT = 100
+
+_places_client = PlacesClient()
+
+
+async def populate_city(pool: asyncpg.Pool, city_id: str, latitude: float, longitude: float) -> None:
+    try:
+        candidates = await _places_client.search_area(
+            latitude=latitude, longitude=longitude, radius_m=_SEARCH_RADIUS_M
+        )
+    except Exception:
+        logger.exception("POI discovery failed for city %s", city_id)
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "update cities set status = 'failed' where id = $1", city_id
+            )
+        return
+
+    selected = _select_up_to_target(candidates)
+
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            for place in selected:
+                await conn.execute(
+                    """
+                    insert into curated_places
+                        (city_id, external_id, source, name, description,
+                         category, latitude, longitude, location)
+                    values
+                        ($1, $2, $3, $4, $5, $6, $7, $8,
+                         ST_SetSRID(ST_MakePoint($8, $7), 4326)::geography)
+                    on conflict (source, external_id) do nothing
+                    """,
+                    city_id,
+                    place.external_id,
+                    place.source,
+                    place.name,
+                    place.description,
+                    place.category,
+                    place.latitude,
+                    place.longitude,
+                )
+
+            await conn.execute(
+                "update cities set status = 'ready' where id = $1", city_id
+            )
+
+    logger.info(
+        "Populated city %s with %d POIs (of %d candidates found)",
+        city_id,
+        len(selected),
+        len(candidates),
+    )
+
+
+def _select_up_to_target(candidates: list[PlaceCandidate]) -> list[PlaceCandidate]:
+    """
+    Simple category-diverse trim to ~100. Not a quality-ranking model —
+    just avoids the result set becoming 90 parks and 10 everything-else if
+    one category is overrepresented in a given area.
+    """
+    if len(candidates) <= _TARGET_POI_COUNT:
+        return candidates
+
+    by_category: dict[str, list[PlaceCandidate]] = {}
+    for c in candidates:
+        by_category.setdefault(c.category or "other", []).append(c)
+
+    selected: list[PlaceCandidate] = []
+    category_lists = list(by_category.values())
+    i = 0
+    while len(selected) < _TARGET_POI_COUNT and any(category_lists):
+        for lst in category_lists:
+            if lst:
+                selected.append(lst.pop(0))
+                if len(selected) >= _TARGET_POI_COUNT:
+                    break
+        i += 1
+        if i > _TARGET_POI_COUNT * 2:  # safety valve, shouldn't trigger
+            break
+
+    return selected

@@ -68,19 +68,45 @@ curl -X POST http://localhost:8000/api/v1/quests/daily/<quest_id>/complete \
 by `/quests/daily` (not the `daily_quests.id` — this matters, since a
 completed quest ties to the specific assignment, not the library entry).
 
+## Onboarding → city resolution → POI discovery
+
+Run migration `003_cities_and_onboarding.sql` after 001 and 002.
+
+```bash
+curl -X POST http://localhost:8000/api/v1/users/onboarding \
+  -H "Authorization: Bearer <SUPABASE_ACCESS_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "first_name": "Alison",
+    "last_name": "Test",
+    "date_of_birth": "2000-01-01",
+    "place_query": "Port Louis, Mauritius",
+    "interests": ["nature", "art"]
+  }'
+```
+
+This does four things in one call:
+1. Geocodes `place_query` via Nominatim (free, OSM-based).
+2. Finds an existing city within 15km, or creates a new one.
+3. Upserts profile + preferences onto `user_preferences`.
+4. If the city is new, kicks off POI discovery as a background task
+   (Overpass API, ~60km radius, up to ~100 named POIs) — the response
+   returns immediately with `city_status: "initializing"`; the client
+   should poll `GET /cities/{city_id}` (or later, watch it via Supabase
+   Realtime) until it flips to `"ready"`.
+
+Note the Nominatim usage policy requires a real contact email in the
+User-Agent header — update the placeholder in
+`app/clients/geocoding.py` before this goes anywhere near production
+traffic.
+
 ## What's deliberately not here yet
 
-- No `cities` / `curated_places` / `curator_quests` tables — next slice.
-- No `POST /users/me/preferences` endpoint yet — `user_preferences` rows
-  need to exist for preference-matching to do anything; until that route
-  exists, insert a test row manually to see preferred-category selection
-  in action:
-
-  ```sql
-  insert into user_preferences (user_id, interests)
-  values ('<your-user-id>', array['nature', 'art']);
-  ```
-
+- No `curator_quests` table or riddle generation (OpenRouter) — next slice,
+  once curated_places is populating reliably.
+- No grid-based POI collection — a single-radius Overpass query is used
+  for now, per the spec's guidance not to add grid complexity until you
+  know the provider needs it for coverage.
 - No deployment config (Dockerfile / Fly.io / Railway) yet — this runs
   locally for now, deploy story comes once there's more to deploy.
 
