@@ -33,6 +33,33 @@ class CityStatusResponse(BaseModel):
     status: str
 
 
+class CuratorQuestOut(BaseModel):
+    id: str
+    riddle: str
+    status: str
+    issued_at: datetime
+    expires_at: datetime
+
+
+class CuratorQuestResponse(BaseModel):
+    quest: CuratorQuestOut | None
+    reason: str | None = None
+    next_available_at: datetime | None = None
+
+
+class CompleteCuratorRequest(BaseModel):
+    photo_path: str
+    caption: str | None = None
+    latitude: float
+    longitude: float
+
+
+class CompleteCuratorResponse(BaseModel):
+    memory_id: str
+    status: str
+    distance_meters: float
+
+
 class DailyQuestOut(BaseModel):
     id: str
     prompt: str

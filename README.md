@@ -68,7 +68,7 @@ curl -X POST http://localhost:8000/api/v1/quests/daily/<quest_id>/complete \
 by `/quests/daily` (not the `daily_quests.id` — this matters, since a
 completed quest ties to the specific assignment, not the library entry).
 
-## Onboarding → city resolution → POI discovery
+## Onboarding → city resolution → POI discovery (this slice)
 
 Run migration `003_cities_and_onboarding.sql` after 001 and 002.
 
@@ -99,6 +99,72 @@ Note the Nominatim usage policy requires a real contact email in the
 User-Agent header — update the placeholder in
 `app/clients/geocoding.py` before this goes anywhere near production
 traffic.
+
+## Email confirmation + auto-created profile (this slice)
+
+Run migration `004_auto_create_profile.sql` after 001-003.
+
+Two dashboard settings to flip alongside this migration — no code, but the
+flow silently breaks without them:
+
+1. **Supabase Dashboard → Authentication → Providers → Email → enable
+   "Confirm email".** This is what actually requires users to verify
+   their address before a session (and therefore a JWT) is issued. Without
+   it, `signUp()` returns a session immediately and this whole flow is
+   moot.
+2. **Supabase Dashboard → Authentication → URL Configuration → Redirect
+   URLs → add `newhere://**`.** This allowlists your app's custom scheme
+   so the confirmation email's link is permitted to redirect back into the
+   app. Needed for the client-side deep-link handling (next piece — ask
+   whenever you're ready to build the "check your email" screen + PKCE
+   code exchange).
+
+With both set: `signUp()` returns `session: null` until the user taps the
+confirmation link, at which point they land back in the app with a real
+session — and thanks to the trigger, `user_preferences` already has a row
+waiting for them, so `/users/onboarding`'s existing upsert just fills it
+in rather than needing to create it from scratch.
+
+## Curator quests (this slice)
+
+Run migration `005_curator_quests.sql` after 001-004. Add `OPENROUTER_API_KEY`
+to your `.env` (get one at openrouter.ai — pay-as-you-go, no subscription).
+
+```bash
+curl http://localhost:8000/api/v1/quests/curator \
+  -H "Authorization: Bearer <SUPABASE_ACCESS_TOKEN>"
+```
+
+Response shapes:
+- `{"quest": {...}, "reason": null, "next_available_at": null}` — active
+  quest exists (or one was just issued).
+- `{"quest": null, "reason": "no_city", ...}` — user hasn't completed
+  onboarding yet.
+- `{"quest": null, "reason": "city_not_ready", ...}` — POI discovery still
+  running for their city.
+- `{"quest": null, "reason": "no_eligible_places", ...}` — user has
+  visited every POI in their city's dataset.
+- `{"quest": null, "reason": "not_yet", "next_available_at": "..."}` —
+  weekly cooldown hasn't elapsed since their last quest.
+
+Completing one requires being within 250m of the target POI (checked via
+PostGIS `ST_Distance` server-side — the client just sends its current
+coordinates, it never learns the target location directly except through
+the riddle):
+
+```bash
+curl -X POST http://localhost:8000/api/v1/quests/curator/<quest_id>/complete \
+  -H "Authorization: Bearer <SUPABASE_ACCESS_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"photo_path": "test/photo.jpg", "caption": "found it", "latitude": -20.16, "longitude": 57.50}'
+```
+
+Selection logic is deterministic (no AI, no scoring) — the LLM is only
+ever invoked once a specific POI has already been chosen, and it's told
+to phrase a riddle using *only* the facts it's given, never to suggest or
+invent a location. If you want quest variety across repeated tests rather
+than the same POI every time, swap the deterministic `sorted(...)[0]` pick
+in `services/curator.py` for `random.choice(pool)`.
 
 ## What's deliberately not here yet
 
