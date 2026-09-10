@@ -34,8 +34,10 @@ async def generate_riddle(
     name: str,
     category: str | None,
     description: str | None,
+    address: str | None = None,
+    trusted_facts: str | None = None,
 ) -> str:
-    facts = [f"Category: {category}" if category else None, description]
+    facts = [f"Category: {category}" if category else None, description, f"Address: {address}" if address else None, trusted_facts]
     facts_block = "\n".join(f"- {f}" for f in facts if f)
 
     user_prompt = f"""Place (for your reference only — never mention this name in the riddle):

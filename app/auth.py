@@ -1,22 +1,12 @@
+"""Validate access tokens with the configured Supabase Auth server.
+
+This supports the project's current signing algorithm and rejects deleted users.
+Authentication-service failures return 503, never a misleading invalid-session 401.
 """
-Auth dependency for FastAPI routes.
+from uuid import UUID
 
-Supabase issues a JWT (HS256, signed with your project's JWT secret) on every
-sign-in. Rather than calling Supabase's Auth API to validate it on every
-request, we verify the signature locally using the shared secret. This is
-the standard approach: it's fast (no network round-trip), and it's exactly
-as secure as asking Supabase, since the signature check is the same check
-Supabase itself would do.
-
-Usage in a route:
-
-    @router.get("/quests/daily")
-    async def get_daily_quests(user_id: str = Depends(get_current_user_id)):
-        ...
-"""
-
-import jwt
-from fastapi import Depends, HTTPException, status
+import httpx
+from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.config import settings
@@ -24,40 +14,40 @@ from app.config import settings
 _bearer_scheme = HTTPBearer(auto_error=False)
 
 
-def get_current_user_id(
+async def get_current_user_id(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
 ) -> str:
     if credentials is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing bearer token",
-        )
-
-    token = credentials.credentials
+        raise HTTPException(status_code=401, detail="Missing bearer token")
+    if not settings.supabase_url or not settings.supabase_publishable_key:
+        raise HTTPException(status_code=503, detail="Server authentication is not configured.")
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.get(
+                settings.supabase_url.rstrip("/") + "/auth/v1/user",
+                headers={"apikey": settings.supabase_publishable_key,
+                         "Authorization": f"Bearer {credentials.credentials}"},
+            )
+    except httpx.RequestError:
+        raise HTTPException(status_code=503, detail="Authentication service is unavailable. Please retry.") from None
 
     try:
-        payload = jwt.decode(
-            token,
-            settings.supabase_jwt_secret,
-            algorithms=["HS256"],
-            audience="authenticated",
-        )
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token has expired",
-        )
-    except jwt.InvalidTokenError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token",
-        )
-
-    user_id = payload.get("sub")
-    if not user_id:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token missing subject claim",
-        )
-
-    return user_id
+        user = response.json()
+    except ValueError:
+        raise HTTPException(status_code=503, detail="Invalid response from authentication service.") from None
+    if not isinstance(user, dict):
+        raise HTTPException(status_code=503, detail="Invalid response from authentication service.")
+    # API gateway misconfiguration is not an invalid user session.
+    message = str(user.get("message", "")).lower()
+    if "api key" in message or "apikey" in message:
+        raise HTTPException(status_code=503, detail="Server authentication key is invalid.")
+    if response.status_code in (401, 403) or user.get("code") == "user_not_found":
+        raise HTTPException(status_code=401, detail="Your session is invalid or the account no longer exists.")
+    if response.status_code != 200:
+        raise HTTPException(status_code=503, detail="Authentication service is unavailable. Please retry.")
+    if user.get("aud") != "authenticated":
+        raise HTTPException(status_code=401, detail="An authenticated user session is required.")
+    try:
+        return str(UUID(user["id"]))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise HTTPException(status_code=503, detail="Invalid user returned by authentication service.") from None

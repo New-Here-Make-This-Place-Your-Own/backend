@@ -56,7 +56,7 @@ async def reverse_geocode(latitude: float, longitude: float) -> GeocodedPlace | 
     """Used once per onboarding, for the GPS auto-detect path only."""
     async with httpx.AsyncClient(timeout=5) as client:
         response = await client.get(
-            _PHOTON_REVERSE_URL, params={"lat": latitude, "lon": longitude}
+            _PHOTON_REVERSE_URL, params={"lat": latitude, "lon": longitude, "layer": sorted(_CITY_LAYERS)}
         )
         response.raise_for_status()
         data = response.json()

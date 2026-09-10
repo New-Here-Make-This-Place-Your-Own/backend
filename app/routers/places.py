@@ -19,8 +19,7 @@ async def search(
     flood of in-flight requests racing each other on a fast typer.
 
     Returns full place data (name, country, lat, lon) per result — once the
-    user taps one, send it straight to /users/onboarding. No further
-    geocoding needed.
+    user taps one, send it straight to /users/onboarding. The server resolves canonical city coordinates during onboarding.
     """
     results = await search_places(q)
     return {

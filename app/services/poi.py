@@ -1,6 +1,6 @@
 """
 Populates a city's persistent POI dataset. Runs once per city, triggered
-async from onboarding (or POST /cities), not on every curator quest
+async from onboarding, not on every curator quest
 request.
 
 Per the spec: target ~100 POIs within a 60km radius. Grid-based collection
@@ -10,22 +10,26 @@ query is simpler and sufficient to start.
 """
 
 import logging
+import json
 
 import asyncpg
 
-from app.clients.places import PlaceCandidate, PlacesClient
+from app.clients.places import PlaceCandidate, get_places_client
 
 logger = logging.getLogger(__name__)
 
 _SEARCH_RADIUS_M = 60_000
 _TARGET_POI_COUNT = 100
 
-_places_client = PlacesClient()
 
-
-async def populate_city(pool: asyncpg.Pool, city_id: str, latitude: float, longitude: float) -> None:
+async def populate_city(pool: asyncpg.Pool, city_id: str) -> None:
     try:
-        candidates = await _places_client.search_area(
+        async with pool.acquire() as conn:
+            city = await conn.fetchrow("select latitude, longitude from cities where id = $1", city_id)
+        if city is None:
+            return
+        latitude, longitude = city["latitude"], city["longitude"]
+        candidates = await get_places_client().search_area(
             latitude=latitude, longitude=longitude, radius_m=_SEARCH_RADIUS_M
         )
     except Exception:
@@ -45,11 +49,12 @@ async def populate_city(pool: asyncpg.Pool, city_id: str, latitude: float, longi
                     """
                     insert into curated_places
                         (city_id, external_id, source, name, description,
-                         category, latitude, longitude, location)
+                         category, latitude, longitude, location, address, facts)
                     values
                         ($1, $2, $3, $4, $5, $6, $7, $8,
-                         ST_SetSRID(ST_MakePoint($8, $7), 4326)::geography)
-                    on conflict (source, external_id) do nothing
+                         ST_SetSRID(ST_MakePoint($8, $7), 4326)::geography, $9, $10::jsonb)
+                    on conflict (city_id, source, external_id) do update set
+                        description = excluded.description, address = excluded.address, facts = excluded.facts
                     """,
                     city_id,
                     place.external_id,
@@ -59,6 +64,8 @@ async def populate_city(pool: asyncpg.Pool, city_id: str, latitude: float, longi
                     place.category,
                     place.latitude,
                     place.longitude,
+                    place.address,
+                    json.dumps(place.facts),
                 )
 
             await conn.execute(

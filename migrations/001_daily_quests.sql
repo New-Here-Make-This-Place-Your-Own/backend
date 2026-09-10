@@ -47,9 +47,8 @@ create table if not exists user_daily_quests (
     completed_at timestamptz
 );
 
--- The lock: prevents two quests being issued twice for the same user on the
--- same day under concurrent requests. Second insert fails; the app catches
--- the UniqueViolationError and re-fetches the row that won.
+-- Legacy one-row limit. Migration 006 replaces this with assignment uniqueness;
+-- the application serializes issuance and caps each day at two quests.
 create unique index if not exists user_daily_quests_one_per_day
     on user_daily_quests(user_id, quest_date);
 

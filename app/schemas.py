@@ -1,6 +1,7 @@
 from datetime import date, datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 class OnboardingRequest(BaseModel):
@@ -8,17 +9,23 @@ class OnboardingRequest(BaseModel):
     last_name: str
     date_of_birth: date
 
-    # Either provide place_name + place_country + latitude + longitude
-    # together (the client already has these from a tapped typeahead
-    # result — no server-side geocoding needed), OR provide just
-    # latitude + longitude alone (the GPS auto-detect path — the server
-    # reverse-geocodes to get a display name).
+    # Optional city identity; the server resolves canonical provider coordinates.
     place_name: str | None = None
     place_country: str | None = None
-    latitude: float
-    longitude: float
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
 
-    interests: list[str] = []
+    interests: list[str] = Field(default_factory=list)
+    timezone: str = "UTC"
+
+    @field_validator("timezone")
+    @classmethod
+    def valid_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError("Use a valid IANA timezone") from exc
+        return value
 
 
 class OnboardingResponse(BaseModel):
@@ -50,8 +57,8 @@ class CuratorQuestResponse(BaseModel):
 class CompleteCuratorRequest(BaseModel):
     photo_path: str
     caption: str | None = None
-    latitude: float
-    longitude: float
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
 
 
 class CompleteCuratorResponse(BaseModel):
@@ -74,6 +81,8 @@ class DailyQuestsResponse(BaseModel):
 
 
 class CompleteQuestRequest(BaseModel):
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
     photo_path: str
     caption: str | None = None
 

@@ -20,18 +20,20 @@ _MIN_DAYS_BETWEEN_QUESTS = 7
 
 async def get_or_issue_curator_quest(conn: asyncpg.Connection, user_id: str) -> dict:
     """
+    Caller must hold the per-user advisory lock inside a transaction.
+
     Returns one of:
       {"quest": {...}}                              - an active quest exists or was just issued
       {"quest": None, "reason": "no_city"}          - user hasn't completed onboarding
       {"quest": None, "reason": "city_not_ready"}   - POI discovery still running
-      {"quest": None, "reason": "no_eligible_places"} - user has visited everything available
+      {"quest": None, "reason": "no_eligible_places"} - no unassigned places with sufficient facts
       {"quest": None, "reason": "not_yet", "next_available_at": datetime}  - weekly cooldown
     """
     existing_active = await conn.fetchrow(
         """
         select cq.id, cq.riddle, cq.status, cq.issued_at, cq.expires_at
         from curator_quests cq
-        where cq.user_id = $1 and cq.status = 'active'
+        where cq.user_id = $1 and cq.status = 'assigned' and cq.expires_at > now()
         """,
         user_id,
     )
@@ -39,7 +41,7 @@ async def get_or_issue_curator_quest(conn: asyncpg.Connection, user_id: str) -> 
         return {"quest": dict(existing_active)}
 
     prefs = await conn.fetchrow(
-        "select city_id, interests from user_preferences where user_id = $1", user_id
+        "select city_id, interests from user_profiles where user_id = $1", user_id
     )
     if prefs is None or prefs["city_id"] is None:
         return {"quest": None, "reason": "no_city"}
@@ -69,7 +71,7 @@ async def get_or_issue_curator_quest(conn: asyncpg.Connection, user_id: str) -> 
         return {"quest": None, "reason": "no_eligible_places"}
 
     riddle = await generate_riddle(
-        name=place["name"], category=place["category"], description=place["description"]
+        name=place["name"], category=place["category"], description=place["description"], address=place["address"], trusted_facts=place["facts"]
     )
 
     issued_at = datetime.now(timezone.utc)
@@ -95,10 +97,13 @@ async def _select_candidate_place(
 ) -> dict | None:
     candidates = await conn.fetch(
         """
-        select cp.id, cp.name, cp.category, cp.description
+        select cp.id, cp.name, cp.category, cp.description, cp.address, cp.facts
         from curated_places cp
         where cp.city_id = $1
           and cp.active = true
+          and (nullif(trim(cp.description), '') is not null or
+               (nullif(trim(cp.address), '') is not null and cp.facts <> '{}'::jsonb))
+          and not exists (select 1 from curator_quests cq where cq.user_id = $2 and cq.place_id = cp.id)
           and not exists (
               select 1 from user_place_visits upv
               where upv.user_id = $2 and upv.place_id = cp.id
