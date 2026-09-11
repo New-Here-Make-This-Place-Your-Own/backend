@@ -27,6 +27,7 @@ async def search(
             {
                 "name": r.name,
                 "country": r.country,
+                "region": r.region,
                 "latitude": r.latitude,
                 "longitude": r.longitude,
             }

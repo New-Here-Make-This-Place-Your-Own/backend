@@ -21,8 +21,6 @@ from app.services.curator import get_or_issue_curator_quest
 
 router = APIRouter(prefix="/quests", tags=["quests"])
 
-# Per the spec: one deterministic radius for V1, no per-POI-type variance yet.
-_CURATOR_VERIFICATION_RADIUS_M = 250
 
 
 @router.get("/daily", response_model=DailyQuestsResponse)
@@ -136,8 +134,8 @@ async def complete_daily_quest(
 
             memory_row = await conn.fetchrow(
                 """
-                insert into memories (user_id, daily_quest_id, photo_path, caption, latitude, longitude)
-                values ($1, $2, $3, $4, $5, $6)
+                insert into memories (user_id, daily_quest_id, photo_path, caption, latitude, longitude, is_ghost)
+                values ($1, $2, $3, $4, $5, $6, $7)
                 returning id
                 """,
                 user_id,
@@ -146,6 +144,7 @@ async def complete_daily_quest(
                 body.caption,
                 body.latitude,
                 body.longitude,
+                body.is_ghost,
             )
 
     return CompleteQuestResponse(memory_id=str(memory_row["id"]), status="completed")
@@ -206,16 +205,6 @@ async def complete_curator_quest(
                     detail="Quest already completed.",
                 )
 
-            distance = quest_row["distance_meters"]
-            if distance > _CURATOR_VERIFICATION_RADIUS_M:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=(
-                        f"You're {int(distance)}m from the target location — "
-                        f"need to be within {_CURATOR_VERIFICATION_RADIUS_M}m to complete this quest."
-                    ),
-                )
-
             await conn.execute(
                 """
                 update curator_quests
@@ -240,8 +229,8 @@ async def complete_curator_quest(
 
             memory_row = await conn.fetchrow(
                 """
-                insert into memories (user_id, curator_quest_id, photo_path, caption, latitude, longitude)
-                values ($1, $2, $3, $4, $5, $6)
+                insert into memories (user_id, curator_quest_id, photo_path, caption, latitude, longitude, is_ghost)
+                values ($1, $2, $3, $4, $5, $6, $7)
                 returning id
                 """,
                 user_id,
@@ -250,12 +239,12 @@ async def complete_curator_quest(
                 body.caption,
                 body.latitude,
                 body.longitude,
+                body.is_ghost,
             )
 
     return CompleteCuratorResponse(
         memory_id=str(memory_row["id"]),
         status="completed",
-        distance_meters=round(distance, 1),
     )
 
 

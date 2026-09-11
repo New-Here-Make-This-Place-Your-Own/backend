@@ -1,7 +1,7 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 
 from app.auth import get_current_user_id
-from app.clients.geocoding import reverse_geocode, search_places
+from app.clients.geocoding import reverse_geocode, resolve_selected_place
 from app.db import get_pool
 from app.schemas import OnboardingRequest, OnboardingResponse
 from app.services.city import get_or_create_city
@@ -17,10 +17,8 @@ async def complete_onboarding(
     user_id: str = Depends(get_current_user_id),
 ):
     if body.place_name and body.place_country:
-        matches = await search_places(f"{body.place_name}, {body.place_country}")
-        matches = [m for m in matches if m.name.casefold() == body.place_name.strip().casefold()
-                   and m.country.casefold() == body.place_country.strip().casefold()]
-        geocoded = min(matches, key=lambda m: (m.latitude-body.latitude)**2 + (m.longitude-body.longitude)**2) if matches else None
+        geocoded = await resolve_selected_place(
+            body.place_name, body.place_country, body.latitude, body.longitude)
     else:
         geocoded = await reverse_geocode(body.latitude, body.longitude)
     if geocoded is None:

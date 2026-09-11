@@ -11,6 +11,12 @@ invoked once a specific POI has already been chosen — see clients/openrouter.p
 from datetime import datetime, timedelta, timezone
 
 import asyncpg
+import json
+import hashlib
+import asyncio
+import httpx
+from fastapi import HTTPException
+from app.clients.places import GooglePlacesClient
 
 from app.clients.openrouter import generate_riddle
 
@@ -97,11 +103,11 @@ async def _select_candidate_place(
 ) -> dict | None:
     candidates = await conn.fetch(
         """
-        select cp.id, cp.name, cp.category, cp.description, cp.address, cp.facts
+        select cp.id, cp.name, cp.category, cp.description, cp.address, cp.facts, cp.source, cp.external_id
         from curated_places cp
         where cp.city_id = $1
           and cp.active = true
-          and (nullif(trim(cp.description), '') is not null or
+          and (cp.source = 'google' or nullif(trim(cp.description), '') is not null or
                (nullif(trim(cp.address), '') is not null and cp.facts <> '{}'::jsonb))
           and not exists (select 1 from curator_quests cq where cq.user_id = $2 and cq.place_id = cp.id)
           and not exists (
@@ -116,10 +122,36 @@ async def _select_candidate_place(
         return None
 
     candidates = [dict(c) for c in candidates]
-    preferred = [c for c in candidates if c["category"] in interests]
-    pool = preferred or candidates
+    def affinity(place):
+        groups = set((place.get("category") or "").split("|"))
+        # Existing OSM labels also map to the app's interest vocabulary.
+        aliases = {"museum": {"history", "culture"}, "gallery": {"art"},
+                   "park": {"nature"}, "historic": {"history", "architecture"},
+                   "attraction": {"culture"}, "viewpoint": {"nature", "sensory"}}
+        for group in tuple(groups):
+            groups.update(aliases.get(group, set()))
+        return len(groups.intersection(interests or []))
 
-    # Deterministic pick: first by id ordering keeps this stable/testable
-    # rather than random — swap for random.choice(pool) if variety across
-    # repeated test runs matters more than reproducibility to you.
-    return sorted(pool, key=lambda c: c["id"])[0]
+    ranked = sorted(candidates, key=lambda c: (-affinity(c), hashlib.sha256(f"{user_id}:{c['id']}".encode()).hexdigest()))
+    google = GooglePlacesClient()
+    # Fetch a bounded shortlist in batches so one sparse summary does not
+    # dominate the response time. Google content remains request-local.
+    for start in range(0, min(len(ranked), 9), 3):
+        batch = ranked[start:start + min(3, 9 - start)]
+        async def hydrate(candidate):
+            if candidate.get("source") != "google":
+                return candidate
+            details = await google.get_details(candidate["external_id"])
+            if details is None or not details.description or not details.description.strip():
+                return None
+            return {**candidate, "name": details.name, "category": details.category,
+                    "description": details.description, "address": details.address,
+                    "facts": json.dumps(details.facts)}
+        try:
+            hydrated = await asyncio.gather(*(hydrate(candidate) for candidate in batch))
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(status_code=503, detail="Place details are temporarily unavailable. Please try again.") from exc
+        for candidate in hydrated:
+            if candidate is not None:
+                return candidate
+    return None

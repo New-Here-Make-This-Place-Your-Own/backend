@@ -19,8 +19,10 @@ class Settings(BaseSettings):
     supabase_url: str = ""
     supabase_publishable_key: str = ""
     openrouter_api_key: str = ""
+    photon_base_url: str = "https://photon.komoot.io"
     places_provider: Literal["overpass", "google"] = "overpass"
     google_places_api_key: str = ""
+    poi_search_radius_m: int = Field(default=25000, ge=1000, le=50000)
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:8081", "http://127.0.0.1:8081"])
 
     model_config = SettingsConfigDict(env_file=_ENV_FILE, env_file_encoding="utf-8")

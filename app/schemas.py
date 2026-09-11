@@ -57,6 +57,7 @@ class CuratorQuestResponse(BaseModel):
 class CompleteCuratorRequest(BaseModel):
     photo_path: str
     caption: str | None = None
+    is_ghost: bool = False
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
 
@@ -64,7 +65,6 @@ class CompleteCuratorRequest(BaseModel):
 class CompleteCuratorResponse(BaseModel):
     memory_id: str
     status: str
-    distance_meters: float
 
 
 class DailyQuestOut(BaseModel):
@@ -85,6 +85,7 @@ class CompleteQuestRequest(BaseModel):
     longitude: float = Field(ge=-180, le=180)
     photo_path: str
     caption: str | None = None
+    is_ghost: bool = False
 
 
 class CompleteQuestResponse(BaseModel):

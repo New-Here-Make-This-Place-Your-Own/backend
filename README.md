@@ -64,3 +64,27 @@ Run `python -m unittest discover -s tests -v`. Unit tests use mocked database/pr
 Frontend photo uploads require migration 007, which creates the private `quest-photos` Supabase Storage bucket and per-user policies. Set `CORS_ORIGINS` to a JSON array of Expo web origins; native clients do not use CORS.
 
 Authentication uses `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` from the same project as the frontend. `SUPABASE_JWT_SECRET` is no longer required. Auth-service outages return 503 rather than signing users out.
+
+City-name search falls back to Open-Meteo/GeoNames when Photon fails; failed Photon searches pause for five minutes. GPS reverse lookup still uses Photon and returns a readable 503 asking for city-name search if unavailable. Set `PHOTON_BASE_URL` for a private Photon instance. Open-Meteo public API is used for development/non-commercial requests; review its [geocoding API documentation](https://open-meteo.com/en/docs/geocoding-api) before commercial deployment.
+
+Onboarding reuses exact server-verified city selections for 15 minutes, avoiding a second geocoder request after typeahead selection. The bounded cache is per worker and resets on restart; a missing or expired selection is revalidated with the provider.
+
+Overpass requests identify New Here and send raw query bodies with explicit JSON response headers. Users can retry a failed city through `POST /api/v1/cities/{city_id}/retry-discovery`; only their profile city is eligible, and simultaneous retries enqueue one job. The frontend exposes this on the curator card.
+
+
+### Google city discovery
+
+Set `PLACES_PROVIDER=google` and the server-only `GOOGLE_PLACES_API_KEY`.
+Enable Places API (New) and allow the backend's public IP for a restricted key.
+Apply `009_google_place_references.sql` before using Google discovery.
+Discovery makes six category-group searches (20 results each, deduplicated and
+trimmed to 100) within a default 25 km radius (`POI_SEARCH_RADIUS_M`, maximum 50 km). The city catalogue
+stores Google IDs and the app's search groups, not Google names/descriptions or
+fake coordinates. New users reuse that catalogue. Curator selection excludes
+previously assigned/visited IDs, ranks by interests, and fetches fresh details
+for at most nine candidates (three concurrent requests per batch). Closed places and candidates without a descriptive
+summary are skipped. API failures return a retryable 503. Discovery refreshes
+deactivate stale rows only after successful discovery, preserving quest history.
+Google fields may be missing; parking information is not driving-route verification.
+Google-sourced content requires appropriate Google Maps attribution in any future
+place-detail UI. See https://developers.google.com/maps/documentation/places/web-service/policies.

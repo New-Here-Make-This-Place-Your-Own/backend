@@ -98,13 +98,13 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(quests, "get_pool", return_value=pool_for(conn)):
             result = await quests.complete_daily_quest("q", body, "u")
         self.assertEqual(result.memory_id, "memory")
-        self.assertEqual(conn.fetchrow.call_args.args[-2:], (-20, 57))
+        self.assertEqual(conn.fetchrow.call_args.args[-3:], (-20, 57, False))
         self.assertEqual(conn.execute.call_args.args[1:], ("q", "u"))
         self.assertIn("for update", conn.fetchrow.call_args_list[0].args[0])
 
     async def test_past_curator_completion(self):
         conn = connection()
-        conn.fetchrow.side_effect = [{"id": "q", "status": "assigned", "place_id": "p", "distance_meters": 25}, {"id": "m"}]
+        conn.fetchrow.side_effect = [{"id": "q", "status": "assigned", "place_id": "p", "distance_meters": 250000}, {"id": "m"}]
         with patch.object(quests, "get_pool", return_value=pool_for(conn)):
             result = await quests.complete_curator_quest("q", CompleteCuratorRequest(photo_path="p", latitude=0, longitude=0), "u")
         self.assertEqual(result.status, "completed")
@@ -149,8 +149,8 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
         provider.search_area = AsyncMock(return_value=[PlaceCandidate("1", "Museum", -20, 57, "museum", "A fort", "Main St", "osm", {"historic": "fort"})])
         with patch("app.services.poi.get_places_client", return_value=provider):
             await populate_city(pool_for(conn), "city")
-        provider.search_area.assert_awaited_once_with(latitude=-20, longitude=57, radius_m=60000)
-        args = conn.execute.call_args_list[0].args
+        provider.search_area.assert_awaited_once_with(latitude=-20, longitude=57, radius_m=25000)
+        args = next(c.args for c in conn.execute.call_args_list if "insert into curated_places" in c.args[0])
         self.assertEqual(args[-2], "Main St")
         self.assertIn("fort", args[-1])
 
@@ -163,7 +163,9 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
             factory.return_value.__aenter__.return_value = client
             results = await GooglePlacesClient().search_area(0, 1, 60000)
         self.assertEqual(len(results), 1)
-        self.assertEqual(results[0].description, "Historic fort")
+        self.assertIsNone(results[0].description)
+        self.assertIsNone(results[0].latitude)
+        self.assertIn("history", results[0].category)
         self.assertEqual(client.post.call_args.kwargs["json"]["locationRestriction"]["circle"]["radius"], 50000)
 
 

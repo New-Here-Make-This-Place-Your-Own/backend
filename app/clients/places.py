@@ -41,8 +41,8 @@ out center 300;
 class PlaceCandidate:
     external_id: str
     name: str
-    latitude: float
-    longitude: float
+    latitude: float | None
+    longitude: float | None
     category: str | None
     description: str | None
     address: str | None
@@ -64,9 +64,15 @@ class OverpassPlacesClient:
         query = _QUERY_TEMPLATE.format(radius=radius_m, lat=latitude, lon=longitude)
 
         async with httpx.AsyncClient(timeout=70) as client:
-            response = await client.post(_OVERPASS_URL, data={"data": query})
+            response = await client.post(
+                _OVERPASS_URL, content=query,
+                headers={"User-Agent": "NewHere/1.0 (city exploration app)",
+                         "Accept": "application/json", "Content-Type": "text/plain; charset=utf-8"},
+            )
             response.raise_for_status()
             data = response.json()
+            if not isinstance(data, dict) or not isinstance(data.get("elements"), list) or data.get("remark"):
+                raise ValueError("Overpass returned an incomplete POI result")
 
         candidates: list[PlaceCandidate] = []
         seen_ids: set[str] = set()
@@ -112,35 +118,75 @@ class OverpassPlacesClient:
         return candidates
 
 
+# The category labels below belong to the app; they record which discovery
+# searches found an ID, not a permanent copy of Google's place content.
+_GOOGLE_SEARCH_GROUPS = {
+    "history": ["museum", "historical_landmark"],
+    "art": ["art_gallery", "performing_arts_theater"],
+    "nature": ["park", "botanical_garden", "beach"],
+    "culture": ["cultural_center", "tourist_attraction"],
+    "architecture": ["cultural_landmark", "historical_place"],
+    "food": ["market", "cafe"],
+}
+
+
 class GooglePlacesClient:
     async def search_area(self, latitude: float, longitude: float, radius_m: int) -> list[PlaceCandidate]:
         if not settings.google_places_api_key:
             raise ValueError("GOOGLE_PLACES_API_KEY is required for the google provider")
         candidates = {}
-        # Nearby Search caps each request at 20 results and a 50 km radius.
         async with httpx.AsyncClient(timeout=30) as client:
-            for category in ("museum", "art_gallery", "park", "tourist_attraction", "historical_landmark"):
+            for category, types in _GOOGLE_SEARCH_GROUPS.items():
                 response = await client.post(
                     "https://places.googleapis.com/v1/places:searchNearby",
                     headers={"X-Goog-Api-Key": settings.google_places_api_key,
-                             "X-Goog-FieldMask": "places.id,places.displayName,places.location,places.primaryType,places.formattedAddress,places.editorialSummary"},
-                    json={"includedTypes": [category], "maxResultCount": 20,
+                             "X-Goog-FieldMask": "places.id"},
+                    json={"includedTypes": types, "maxResultCount": 20, "languageCode": "en",
+                          "rankPreference": "POPULARITY",
                           "locationRestriction": {"circle": {"center": {"latitude": latitude, "longitude": longitude},
                                                              "radius": min(radius_m, 50000)}}})
                 response.raise_for_status()
-                for place in response.json().get("places", []):
-                    location = place.get("location", {})
-                    if not place.get("id") or not place.get("displayName", {}).get("text") or not location:
+                data = response.json()
+                if not isinstance(data, dict) or not isinstance(data.get("places", []), list):
+                    raise ValueError("Invalid Google discovery response")
+                for place in data.get("places", []):
+                    external_id = place.get("id") if isinstance(place, dict) else None
+                    if not isinstance(external_id, str) or not external_id:
                         continue
-                    if place["id"] in candidates:
-                        continue
-                    candidates[place["id"]] = PlaceCandidate(
-                        external_id=place["id"], source="google", name=place["displayName"]["text"],
-                        latitude=location["latitude"], longitude=location["longitude"],
-                        category={"art_gallery": "gallery", "historical_landmark": "historic", "tourist_attraction": "attraction"}.get(category, category),
-                        description=place.get("editorialSummary", {}).get("text"),
-                        address=place.get("formattedAddress"))
+                    if external_id in candidates:
+                        existing = candidates[external_id]
+                        existing.category = "|".join(sorted(set(existing.category.split("|")) | {category}))
+                    else:
+                        # Only IDs and our own search labels are persisted. Fresh details
+                        # are fetched at selection time, not cached as an owned dataset.
+                        candidates[external_id] = PlaceCandidate(
+                            external_id, "Google place", None, None, category, None, None, "google")
         return list(candidates.values())
+
+    async def get_details(self, external_id: str) -> PlaceCandidate | None:
+        from urllib.parse import quote
+        async with httpx.AsyncClient(timeout=8) as client:
+            response = await client.get(
+                "https://places.googleapis.com/v1/places/" + quote(external_id, safe=""),
+                headers={"X-Goog-Api-Key": settings.google_places_api_key,
+                         "X-Goog-FieldMask": "id,displayName,location,primaryType,types,formattedAddress,businessStatus,editorialSummary,parkingOptions"},
+                params={"languageCode": "en"})
+            if response.status_code == 404:
+                return None
+            response.raise_for_status()
+            place = response.json()
+        if not isinstance(place, dict) or place.get("businessStatus") in ("CLOSED_PERMANENTLY", "CLOSED_TEMPORARILY"):
+            return None
+        location = place.get("location") or {}
+        name = (place.get("displayName") or {}).get("text")
+        lat, lon = location.get("latitude"), location.get("longitude")
+        if not name or not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)) or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            return None
+        types = [t for t in place.get("types", []) if t not in ("point_of_interest", "establishment")]
+        return PlaceCandidate(
+            external_id, name, lat, lon, place.get("primaryType"),
+            (place.get("editorialSummary") or {}).get("text"), place.get("formattedAddress"), "google",
+            {"place_types": ", ".join(types)} if types else {})
 
 
 def get_places_client() -> PlacesClient:
