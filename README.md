@@ -82,9 +82,42 @@ trimmed to 100) within a default 25 km radius (`POI_SEARCH_RADIUS_M`, maximum 50
 stores Google IDs and the app's search groups, not Google names/descriptions or
 fake coordinates. New users reuse that catalogue. Curator selection excludes
 previously assigned/visited IDs, ranks by interests, and fetches fresh details
-for at most nine candidates (three concurrent requests per batch). Closed places and candidates without a descriptive
-summary are skipped. API failures return a retryable 503. Discovery refreshes
+for at most nine candidates (three concurrent requests per batch). Closed places and candidates without a usable type/address or three verified source excerpts are skipped.
+Fresh structured place fields are passed as JSON to the riddle model; editorial
+summaries are neither required nor rewritten. Empty, overlong, and name-revealing
+riddles are rejected before insertion. API failures return a retryable 503. Discovery refreshes
 deactivate stale rows only after successful discovery, preserving quest history.
 Google fields may be missing; parking information is not driving-route verification.
 Google-sourced content requires appropriate Google Maps attribution in any future
 place-detail UI. See https://developers.google.com/maps/documentation/places/web-service/policies.
+
+
+### Sourced place enrichment
+
+Enrichment uses Wikidata and Wikipedia directly, without LLM web search. A SPARQL
+`wikibase:around` query finds at most 50 entities within `WIKIDATA_MATCH_RADIUS_M`
+(100 metres by default, configurable from 50–100). English/French labels and aliases
+are compared with Google's display name. Similarity must reach 0.8; candidates within
+0.05 of the best score are considered ambiguous and skipped. Distance alone never
+selects an entity. This radius checks identity, not whether a quest is walkable.
+
+The matched entity supplies inception/opening years, architects, architectural styles,
+instance-of types, uses and heritage designations when available. Deprecated claims
+are excluded, preferred ranks take precedence, and end-dated properties are labelled
+former. Dates retain year precision; absent facts are not invented. Wikipedia prose
+comes only from the matched entity's English or French sitelink, with its entity
+backlink checked. Up to two introductory paragraphs (350 words) are passed onward.
+
+Knowledge lookup is capped at 10 seconds (or a shorter configured enrichment timeout),
+leaving room for Google Details inside the existing selection deadline.
+Knowledge enrichment is optional. An unmatched place, ambiguous entity, provider error
+or timeout falls back to current Google category/address/types. No minimum fact count
+blocks ordinary cafés or other non-notable places. Google details and knowledge text
+stay request-local; only source references are saved with a quest (migration 010).
+
+`RIDDLE_MODEL` defaults to `anthropic/claude-haiku-4.5` through OpenRouter. The writer receives the
+combined place object without search tools. Riddle generation uses paid model tokens.
+Google Places billing still applies; knowledge lookup makes no paid API calls. Legacy
+ENRICHMENT_MODEL and ENRICHMENT_SOURCE_DOMAINS values are accepted but unused.
+OpenRouter credit availability and model rate limits apply. Source accuracy and riddle wording
+still need review; licensing/attribution applies to future public source-text displays.

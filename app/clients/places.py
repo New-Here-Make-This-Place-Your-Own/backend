@@ -47,7 +47,8 @@ class PlaceCandidate:
     description: str | None
     address: str | None
     source: str
-    facts: dict[str, str] = field(default_factory=dict)
+    facts: dict[str, object] = field(default_factory=dict)
+    website_uri: str | None = None
 
 
 class PlacesClient(Protocol):
@@ -121,12 +122,12 @@ class OverpassPlacesClient:
 # The category labels below belong to the app; they record which discovery
 # searches found an ID, not a permanent copy of Google's place content.
 _GOOGLE_SEARCH_GROUPS = {
-    "history": ["museum", "historical_landmark"],
-    "art": ["art_gallery", "performing_arts_theater"],
-    "nature": ["park", "botanical_garden", "beach"],
-    "culture": ["cultural_center", "tourist_attraction"],
-    "architecture": ["cultural_landmark", "historical_place"],
-    "food": ["market", "cafe"],
+    "history": ["museum", "historical_landmark", "castle", "monument", "historical_place", "history_museum"],
+    "art": ["art_gallery", "performing_arts_theater", "sculpture"],
+    "nature": ["adventure_sports_center", "marina", "hiking_area", "national_park", "vineyard", "water_park", "planetarium", "zoo", "park", "botanical_garden", "beach", "scenic_spot", "lake", "river", "nature_preserve"],
+    "culture": ["cultural_center", "tourist_attraction", "cultural_landmark", "monument", "fountain"],
+    "architecture": ["cultural_landmark", "historical_place", "castle"],
+    "food": ["market", "cafe", "restaurant", "deli", "bar", "winery"],
 }
 
 
@@ -169,7 +170,7 @@ class GooglePlacesClient:
             response = await client.get(
                 "https://places.googleapis.com/v1/places/" + quote(external_id, safe=""),
                 headers={"X-Goog-Api-Key": settings.google_places_api_key,
-                         "X-Goog-FieldMask": "id,displayName,location,primaryType,types,formattedAddress,businessStatus,editorialSummary,parkingOptions"},
+                         "X-Goog-FieldMask": "id,displayName,location,primaryType,types,formattedAddress,businessStatus,websiteUri"},
                 params={"languageCode": "en"})
             if response.status_code == 404:
                 return None
@@ -183,10 +184,10 @@ class GooglePlacesClient:
         if not name or not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)) or not (-90 <= lat <= 90 and -180 <= lon <= 180):
             return None
         types = [t for t in place.get("types", []) if t not in ("point_of_interest", "establishment")]
+        facts = {"types": types} if types else {}
         return PlaceCandidate(
-            external_id, name, lat, lon, place.get("primaryType"),
-            (place.get("editorialSummary") or {}).get("text"), place.get("formattedAddress"), "google",
-            {"place_types": ", ".join(types)} if types else {})
+            external_id, name, lat, lon, place.get("primaryType") or next(iter(types), None),
+            None, place.get("formattedAddress"), "google", facts, website_uri=place.get("websiteUri"))
 
 
 def get_places_client() -> PlacesClient:

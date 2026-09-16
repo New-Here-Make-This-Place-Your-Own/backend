@@ -17,6 +17,8 @@ import asyncio
 import httpx
 from fastapi import HTTPException
 from app.clients.places import GooglePlacesClient
+from app.services.enrichment import enrich_place
+from app.config import settings
 
 from app.clients.openrouter import generate_riddle
 
@@ -72,21 +74,29 @@ async def get_or_issue_curator_quest(conn: asyncpg.Connection, user_id: str) -> 
         if next_available_at > datetime.now(timezone.utc):
             return {"quest": None, "reason": "not_yet", "next_available_at": next_available_at}
 
-    place = await _select_candidate_place(conn, user_id, prefs["city_id"], prefs["interests"])
+    try:
+        async with asyncio.timeout(settings.enrichment_selection_timeout_seconds):
+            place = await _select_candidate_place(conn, user_id, prefs["city_id"], prefs["interests"])
+    except TimeoutError as exc:
+        raise HTTPException(status_code=503, detail="Place research is taking longer than expected. Please retry.") from exc
     if place is None:
         return {"quest": None, "reason": "no_eligible_places"}
 
-    riddle = await generate_riddle(
-        name=place["name"], category=place["category"], description=place["description"], address=place["address"], trusted_facts=place["facts"]
-    )
+    try:
+        riddle = await generate_riddle(
+            name=place["name"], category=place["category"], description=place["description"],
+            address=place["address"], trusted_facts=place["facts"]
+        )
+    except (httpx.HTTPError, ValueError, KeyError, IndexError) as exc:
+        raise HTTPException(status_code=503, detail="Unable to write a suitable riddle right now. Please retry.") from exc
 
     issued_at = datetime.now(timezone.utc)
     expires_at = issued_at + timedelta(days=_QUEST_DURATION_DAYS)
 
     row = await conn.fetchrow(
         """
-        insert into curator_quests (user_id, place_id, riddle, issued_at, expires_at)
-        values ($1, $2, $3, $4, $5)
+        insert into curator_quests (user_id, place_id, riddle, issued_at, expires_at, source_references)
+        values ($1, $2, $3, $4, $5, $6::jsonb)
         returning id, riddle, status, issued_at, expires_at
         """,
         user_id,
@@ -94,6 +104,7 @@ async def get_or_issue_curator_quest(conn: asyncpg.Connection, user_id: str) -> 
         riddle,
         issued_at,
         expires_at,
+        json.dumps(place.get("source_references", [])),
     )
     return {"quest": dict(row)}
 
@@ -134,24 +145,29 @@ async def _select_candidate_place(
 
     ranked = sorted(candidates, key=lambda c: (-affinity(c), hashlib.sha256(f"{user_id}:{c['id']}".encode()).hexdigest()))
     google = GooglePlacesClient()
-    # Fetch a bounded shortlist in batches so one sparse summary does not
-    # dominate the response time. Google content remains request-local.
+    # Knowledge context is optional; ordinary places remain eligible using
+    # current Google fields. Google details remain request-local.
     for start in range(0, min(len(ranked), 9), 3):
         batch = ranked[start:start + min(3, 9 - start)]
         async def hydrate(candidate):
             if candidate.get("source") != "google":
                 return candidate
             details = await google.get_details(candidate["external_id"])
-            if details is None or not details.description or not details.description.strip():
+            if details is None or not details.address or not details.category:
                 return None
+            enrichment = await enrich_place(details)
+            facts = dict(details.facts or {})
+            if enrichment:
+                facts["sourced_facts"] = [fact.text for fact in enrichment.facts]
             return {**candidate, "name": details.name, "category": details.category,
-                    "description": details.description, "address": details.address,
-                    "facts": json.dumps(details.facts)}
-        try:
-            hydrated = await asyncio.gather(*(hydrate(candidate) for candidate in batch))
-        except (httpx.HTTPError, ValueError) as exc:
-            raise HTTPException(status_code=503, detail="Place details are temporarily unavailable. Please try again.") from exc
+                    "description": None, "address": details.address,
+                    "facts": json.dumps(facts),
+                    "source_references": list(enrichment.sources) if enrichment else []}
+        hydrated = await asyncio.gather(*(hydrate(candidate) for candidate in batch), return_exceptions=True)
         for candidate in hydrated:
-            if candidate is not None:
+            if isinstance(candidate, dict):
                 return candidate
+        errors = [result for result in hydrated if isinstance(result, Exception)]
+        if errors:
+            raise HTTPException(status_code=503, detail="Place research is temporarily unavailable. Please retry.") from errors[0]
     return None
