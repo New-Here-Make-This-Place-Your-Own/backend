@@ -14,10 +14,10 @@ All endpoints below use `/api/v1` and require `Authorization: Bearer <Supabase a
 
 - `GET /places/search?q=Port Louis`: Photon city typeahead.
 - `POST /users/onboarding`: create/update the application profile after authentication.
-- `GET /cities/{city_id}`: discovery status (`initializing`, `ready`, `failed`). Re-onboarding retries failed discovery.
+- `GET /cities/{city_id}`: discovery status (`initializing`, `ready`, `failed`) and the city centre (`latitude`, `longitude`). Re-onboarding retries failed discovery.
 - `GET /quests/daily`: up to two unique assignments per logical day; no client-controlled date.
 - `POST /quests/daily/{assignment_id}/complete`: save photo, caption and pin.
-- `GET /quests/curator`: current weekly quest or an availability reason.
+- `GET /quests/curator?latitude=&longitude=`: current weekly quest or an availability reason. The quest carries `hints` that unlock over its week: a place-type hint after 1 day, a direction from the city centre after 3 days, and a banded hot/cold distance after 5 days (only when the optional position is sent). Hints never include the place name or coordinates.
 - `POST /quests/curator/{assignment_id}/complete`: verify the pin within 250 m and save a memory.
 - `GET /quests/past?limit=50&offset=0`: expired feed entries, including unfinished quests that remain completable.
 
@@ -115,9 +115,41 @@ or timeout falls back to current Google category/address/types. No minimum fact 
 blocks ordinary cafés or other non-notable places. Google details and knowledge text
 stay request-local; only source references are saved with a quest (migration 010).
 
-`RIDDLE_MODEL` defaults to `anthropic/claude-haiku-4.5` through OpenRouter. The writer receives the
-combined place object without search tools. Riddle generation uses paid model tokens.
+`RIDDLE_MODEL` defaults to `openrouter/free` through OpenRouter. The writer receives the
+combined place object without search tools. The default free router uses free model tokens.
 Google Places billing still applies; knowledge lookup makes no paid API calls. Legacy
 ENRICHMENT_MODEL and ENRICHMENT_SOURCE_DOMAINS values are accepted but unused.
 OpenRouter credit availability and model rate limits apply. Source accuracy and riddle wording
 still need review; licensing/attribution applies to future public source-text displays.
+
+### Shared POI riddles
+
+Apply `011_shared_place_riddles.sql` before running this backend version. It
+backfills one riddle per catalogue POI from existing assignments, preferring a
+sourced riddle and then the most recent. Existing assignments remain unchanged.
+The backend-only `place_riddles` table stores generated text, model and provenance;
+it contains no user identity or completion state. Cached candidates skip research
+and LLM calls. User interest ranking, exclusions and weekly cooldown still apply.
+A transaction-level POI advisory lock and a second cache lookup prevent concurrent
+users from generating duplicate riddles. Failed generation writes no cache entry.
+Each new assignment snapshots the shared text and sources. To refresh a stale
+riddle, an administrator can delete its cache row; future issuance regenerates it
+without changing any already-issued quest. Cache entries do not expire automatically.
+
+### Row-level security and client permissions
+
+Apply `012_rls_all_app_tables.sql` after migration 011. All nine application
+ tables have RLS enabled. Authenticated clients can read their own profiles,
+ daily assignments, curator assignments, memories and visits; cities are readable
+ by authenticated clients. Anonymous clients have no direct app-table access.
+ The quest catalogue, POI catalogue and shared riddle cache are backend-only.
+ All client writes (including TRUNCATE) are revoked; mutations go through the
+ authenticated backend. Existing Storage photo policies remain owner-scoped.
+ New tables created by the migration role no longer receive automatic client grants;
+ enable RLS and grant access explicitly in each new migration.
+
+`public.spatial_ref_sys` is a PostGIS extension table owned by `supabase_admin`.
+ The project's `postgres` role cannot revoke its owner-issued grants or manage its
+ RLS. This migration does not change that table; Supabase administrator support is
+ required to change its permissions. Supabase-managed auth/storage schemas are not
+ rewritten by application migrations.

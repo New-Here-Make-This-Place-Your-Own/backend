@@ -18,6 +18,7 @@ from app.schemas import (
 )
 from app.services.quest_time import daily_period
 from app.services.curator import get_or_issue_curator_quest
+from app.services.hints import build_hints
 
 router = APIRouter(prefix="/quests", tags=["quests"])
 
@@ -151,16 +152,35 @@ async def complete_daily_quest(
 
 
 @router.get("/curator", response_model=CuratorQuestResponse)
-async def get_curator_quest(user_id: str = Depends(get_current_user_id)):
+async def get_curator_quest(
+    user_id: str = Depends(get_current_user_id),
+    latitude: float | None = Query(None, ge=-90, le=90),
+    longitude: float | None = Query(None, ge=-180, le=180),
+):
     pool = get_pool()
     async with pool.acquire() as conn:
         async with conn.transaction():
             await conn.execute("select pg_advisory_xact_lock(hashtextextended($1, 0))", user_id)
             result = await get_or_issue_curator_quest(conn, user_id)
+            quest = result.get("quest")
+            hint_row = None
+            if quest:
+                hint_row = await conn.fetchrow(
+                    """select cp.category, cp.latitude as place_lat, cp.longitude as place_lon,
+                              c.latitude as city_lat, c.longitude as city_lon
+                       from curator_quests cq
+                       join curated_places cp on cp.id = cq.place_id
+                       left join cities c on c.id = cp.city_id
+                       where cq.id = $1""", quest["id"])
 
-    quest = result.get("quest")
+    hints = []
+    if quest and hint_row:
+        user = (latitude, longitude) if latitude is not None and longitude is not None else None
+        centre = (hint_row["city_lat"], hint_row["city_lon"]) if hint_row["city_lat"] is not None else None
+        hints = build_hints(quest["issued_at"], datetime.now(timezone.utc), hint_row["category"],
+                            (hint_row["place_lat"], hint_row["place_lon"]), centre, user)
     return CuratorQuestResponse(
-        quest=CuratorQuestOut(**{**quest, "id": str(quest["id"])}) if quest else None,
+        quest=CuratorQuestOut(**{**quest, "id": str(quest["id"]), "hints": hints}) if quest else None,
         reason=result.get("reason"),
         next_available_at=result.get("next_available_at"),
     )
@@ -256,12 +276,12 @@ async def get_past_quests(
 ):
     async with get_pool().acquire() as conn:
         rows = await conn.fetch(
-            """select id, kind, prompt, status, issued_at, expires_at from (
-                select udq.id, 'daily' as kind, dq.prompt, udq.status, udq.issued_at, udq.expires_at
+            """select id, kind, category, prompt, status, issued_at, expires_at from (
+                select udq.id, 'daily' as kind, dq.category, dq.prompt, udq.status, udq.issued_at, udq.expires_at
                 from user_daily_quests udq join daily_quests dq on dq.id = udq.quest_id
                 where udq.user_id = $1 and udq.expires_at <= now()
                 union all
-                select id, 'curator', riddle, status, issued_at, expires_at
+                select id, 'curator', 'curator', riddle, status, issued_at, expires_at
                 from curator_quests where user_id = $1 and expires_at <= now()
             ) history order by expires_at desc, id limit $2 offset $3""", user_id, limit, offset)
     return {"quests": [dict(row) for row in rows]}

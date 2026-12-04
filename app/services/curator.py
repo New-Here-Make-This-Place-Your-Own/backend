@@ -82,13 +82,8 @@ async def get_or_issue_curator_quest(conn: asyncpg.Connection, user_id: str) -> 
     if place is None:
         return {"quest": None, "reason": "no_eligible_places"}
 
-    try:
-        riddle = await generate_riddle(
-            name=place["name"], category=place["category"], description=place["description"],
-            address=place["address"], trusted_facts=place["facts"]
-        )
-    except (httpx.HTTPError, ValueError, KeyError, IndexError) as exc:
-        raise HTTPException(status_code=503, detail="Unable to write a suitable riddle right now. Please retry.") from exc
+    shared = await _get_or_generate_riddle(conn, place)
+    riddle = shared["riddle"]
 
     issued_at = datetime.now(timezone.utc)
     expires_at = issued_at + timedelta(days=_QUEST_DURATION_DAYS)
@@ -104,9 +99,32 @@ async def get_or_issue_curator_quest(conn: asyncpg.Connection, user_id: str) -> 
         riddle,
         issued_at,
         expires_at,
-        json.dumps(place.get("source_references", [])),
+        shared["source_references"],
     )
     return {"quest": dict(row)}
+
+
+async def _get_or_generate_riddle(conn: asyncpg.Connection, place: dict) -> dict:
+    # The caller holds a transaction. A POI lock works across users/processes;
+    # re-read after waiting so only the winner calls the model.
+    await conn.execute("select pg_advisory_xact_lock(hashtextextended($1, 1))",
+                       "place-riddle:" + str(place["id"]))
+    cached = await conn.fetchrow(
+        "select riddle, source_references from place_riddles where place_id = $1", place["id"])
+    if cached:
+        return dict(cached)
+    try:
+        riddle = await generate_riddle(
+            name=place["name"], category=place["category"], description=place["description"],
+            address=place["address"], trusted_facts=place["facts"])
+    except (httpx.HTTPError, ValueError, KeyError, IndexError) as exc:
+        raise HTTPException(status_code=503, detail="Unable to write a suitable riddle right now. Please retry.") from exc
+    sources = json.dumps(place.get("source_references", []))
+    await conn.execute(
+        """insert into place_riddles (place_id, riddle, source_references, model)
+           values ($1, $2, $3::jsonb, $4)""",
+        place["id"], riddle, sources, settings.riddle_model)
+    return {"riddle": riddle, "source_references": sources}
 
 
 async def _select_candidate_place(
@@ -114,11 +132,12 @@ async def _select_candidate_place(
 ) -> dict | None:
     candidates = await conn.fetch(
         """
-        select cp.id, cp.name, cp.category, cp.description, cp.address, cp.facts, cp.source, cp.external_id
+        select cp.id, cp.name, cp.category, cp.description, cp.address, cp.facts, cp.source, cp.external_id, pr.riddle as cached_riddle
         from curated_places cp
+        left join place_riddles pr on pr.place_id = cp.id
         where cp.city_id = $1
           and cp.active = true
-          and (cp.source = 'google' or nullif(trim(cp.description), '') is not null or
+          and (pr.place_id is not null or cp.source = 'google' or nullif(trim(cp.description), '') is not null or
                (nullif(trim(cp.address), '') is not null and cp.facts <> '{}'::jsonb))
           and not exists (select 1 from curator_quests cq where cq.user_id = $2 and cq.place_id = cp.id)
           and not exists (
@@ -150,6 +169,8 @@ async def _select_candidate_place(
     for start in range(0, min(len(ranked), 9), 3):
         batch = ranked[start:start + min(3, 9 - start)]
         async def hydrate(candidate):
+            if candidate.get("cached_riddle"):
+                return candidate
             if candidate.get("source") != "google":
                 return candidate
             details = await google.get_details(candidate["external_id"])
