@@ -14,10 +14,10 @@ All endpoints below use `/api/v1` and require `Authorization: Bearer <Supabase a
 
 - `GET /places/search?q=Port Louis`: Photon city typeahead.
 - `POST /users/onboarding`: create/update the application profile after authentication.
-- `GET /cities/{city_id}`: discovery status (`initializing`, `ready`, `failed`). Re-onboarding retries failed discovery.
+- `GET /cities/{city_id}`: discovery status (`initializing`, `ready`, `failed`) and the city centre (`latitude`, `longitude`). Re-onboarding retries failed discovery.
 - `GET /quests/daily`: up to two unique assignments per logical day; no client-controlled date.
 - `POST /quests/daily/{assignment_id}/complete`: save photo, caption and pin.
-- `GET /quests/curator`: current weekly quest or an availability reason.
+- `GET /quests/curator?latitude=&longitude=`: current weekly quest or an availability reason. The quest carries `hints` that unlock over its week: a place-type hint after 1 day, a direction from the city centre after 3 days, and a banded hot/cold distance after 5 days (only when the optional position is sent). Hints never include the place name or coordinates.
 - `POST /quests/curator/{assignment_id}/complete`: verify the pin within 250 m and save a memory.
 - `GET /quests/past?limit=50&offset=0`: expired feed entries, including unfinished quests that remain completable.
 

@@ -17,7 +17,7 @@ async def get_city_status(
     pool = get_pool()
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            "select id, name, status from cities where id = $1", city_id
+            "select id, name, status, latitude, longitude from cities where id = $1", city_id
         )
 
     if row is None:
@@ -25,7 +25,8 @@ async def get_city_status(
             status_code=status.HTTP_404_NOT_FOUND, detail="City not found."
         )
 
-    return CityStatusResponse(id=str(row["id"]), name=row["name"], status=row["status"])
+    return CityStatusResponse(id=str(row["id"]), name=row["name"], status=row["status"],
+                              latitude=row["latitude"], longitude=row["longitude"])
 
 
 @router.post("/{city_id}/retry-discovery", response_model=CityStatusResponse)

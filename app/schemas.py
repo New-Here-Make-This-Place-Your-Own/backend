@@ -38,6 +38,15 @@ class CityStatusResponse(BaseModel):
     id: str
     name: str
     status: str
+    latitude: float | None = None
+    longitude: float | None = None
+
+
+class CuratorHint(BaseModel):
+    kind: str
+    unlocks_at: datetime
+    unlocked: bool
+    text: str | None = None
 
 
 class CuratorQuestOut(BaseModel):
@@ -46,6 +55,7 @@ class CuratorQuestOut(BaseModel):
     status: str
     issued_at: datetime
     expires_at: datetime
+    hints: list[CuratorHint] = []
 
 
 class CuratorQuestResponse(BaseModel):
