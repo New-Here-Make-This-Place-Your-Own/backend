@@ -31,3 +31,10 @@ class RiddleFactTests(unittest.IsolatedAsyncioTestCase):
         payload = json.loads(body["messages"][1]["content"].split("\n", 1)[1])
         self.assertNotIn("Tea Museum", body["messages"][1]["content"])
         self.assertEqual(payload["category"], "tea_store")
+
+    async def test_free_router_requests_text_with_sufficient_token_budget(self):
+        with patch("app.clients.openrouter.settings.riddle_model", "openrouter/free"):
+            _, body = await self.call_model("On Marine Road, a museum awaits. Where am I?")
+        self.assertEqual(body["model"], "openrouter/free")
+        self.assertEqual(body["max_tokens"], 2048)
+        self.assertEqual(body["reasoning"], {"enabled": False})

@@ -121,7 +121,7 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
     async def test_curator_renews_after_week(self):
         conn = connection()
         conn.fetchrow.side_effect = [None, {"city_id": "c", "interests": []}, {"status": "ready"},
-                                   {"issued_at": datetime.now(timezone.utc)-timedelta(days=8)}, {"id": "new"}]
+                                   {"issued_at": datetime.now(timezone.utc)-timedelta(days=8)}, None, {"id": "new"}]
         place = {"id": "p", "name": "Museum", "category": "museum", "description": "Historic fort", "address": "Main St", "facts": "{}"}
         with patch("app.services.curator._select_candidate_place", AsyncMock(return_value=place)), patch(
                 "app.services.curator.generate_riddle", AsyncMock(return_value="Riddle")):

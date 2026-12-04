@@ -72,7 +72,10 @@ async def generate_riddle(
                     {"role": "system", "content": _SYSTEM_PROMPT},
                     {"role": "user", "content": user_prompt},
                 ],
-                "max_tokens": 200,
+                # The free router may select a reasoning model; allow room for
+                # its output while retaining the 80-word validation below.
+                "max_tokens": 2048 if settings.riddle_model == "openrouter/free" else 200,
+                **({"reasoning": {"enabled": False}} if settings.riddle_model == "openrouter/free" else {}),
                 "temperature": 0,
             },
         )

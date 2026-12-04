@@ -145,6 +145,7 @@ bd:serviceParam wikibase:radius "{radius / 1000}" . bd:serviceParam wikibase:dis
                 entity = choose_entity(place.name, candidates, await get_entities(client, [qid for qid, _ in candidates]), radius)
                 if entity is None:
                     return None
+                
                 url = "https://www.wikidata.org/wiki/" + entity["id"]
                 sources.append(reference(url, label(entity) or entity["id"], "wikidata"))
                 facts.extend(EnrichedFact(t, url) for t in structured_facts(entity, {}))
