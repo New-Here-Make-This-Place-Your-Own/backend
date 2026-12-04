@@ -153,3 +153,16 @@ Apply `012_rls_all_app_tables.sql` after migration 011. All nine application
  RLS. This migration does not change that table; Supabase administrator support is
  required to change its permissions. Supabase-managed auth/storage schemas are not
  rewritten by application migrations.
+
+## Deploying to Render
+
+`render.yaml` is a Render Blueprint for the API (free web service, Python 3.12 via
+`.python-version`, health check at `/health`). In the Render Dashboard choose
+**New → Blueprint**, select this repository and branch, and fill in the secrets it
+asks for: `DATABASE_URL` (Supabase **Session pooler** URI, since Render can't reach
+the IPv6-only direct host), `SUPABASE_PUBLISHABLE_KEY`, `OPENROUTER_API_KEY` and
+`GOOGLE_PLACES_API_KEY`. A restricted Google key must allow Render's outbound IPs
+(service → Connect → Outbound). Then set the frontend's
+`EXPO_PUBLIC_API_BASE_URL` to the service's `https://….onrender.com` URL.
+Free services sleep after 15 idle minutes; the first request afterwards can take
+about a minute.

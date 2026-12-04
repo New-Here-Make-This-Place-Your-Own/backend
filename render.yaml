@@ -1,0 +1,37 @@
+# Render Blueprint for the New Here API.
+# Deploy: Render Dashboard -> New -> Blueprint -> pick this repo.
+# Values marked `sync: false` are secrets: Render asks for them once when the
+# Blueprint is first created. They are never stored in this file.
+services:
+  - type: web
+    name: new-here-api
+    runtime: python
+    plan: free
+    # Pick the region closest to your Supabase project (oregon, ohio,
+    # virginia, frankfurt or singapore). It can't be changed after creation.
+    region: frankfurt
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      # Use Supabase's *Session pooler* connection string (port 5432 on
+      # *.pooler.supabase.com). The direct db.<ref>.supabase.co host is
+      # IPv6-only and Render can't reach it.
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        value: https://qujrwsidrfmlhtdpeish.supabase.co
+      # Same publishable key the frontend uses (EXPO_PUBLIC_SUPABASE_KEY).
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: PLACES_PROVIDER
+        value: google
+      - key: GOOGLE_PLACES_API_KEY
+        sync: false
+      - key: RIDDLE_MODEL
+        value: openrouter/free
+      - key: POI_SEARCH_RADIUS_M
+        value: "25000"
