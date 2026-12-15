@@ -1,0 +1,13 @@
+# Caddy gets a Let's Encrypt certificate for API_DOMAIN automatically,
+# redirects HTTP to HTTPS, and renews the certificate before it expires.
+{$API_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy api:8000 {
+		health_uri /health
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+}

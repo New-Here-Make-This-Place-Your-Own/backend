@@ -1,0 +1,39 @@
+# Runs the API behind Caddy, which gets and renews the HTTPS certificate.
+# On the VPS: put secrets in .env (see .env.example), set API_DOMAIN, then
+#   docker compose up -d --build
+services:
+  api:
+    build: .
+    image: new-here-api:latest
+    restart: unless-stopped
+    env_file: .env
+    # Only Caddy can reach the API; nothing is published on the host.
+    expose:
+      - "8000"
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?Set API_DOMAIN in .env, e.g. api.example.com}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+volumes:
+  caddy_data:
+  caddy_config:

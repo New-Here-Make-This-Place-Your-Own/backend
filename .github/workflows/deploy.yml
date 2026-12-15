@@ -1,0 +1,57 @@
+name: Deploy to VPS
+
+# Runs after every push to main once the repo variable VPS_HOST is set
+# (Settings -> Secrets and variables -> Actions). Until then it is skipped.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-vps
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: ${{ vars.VPS_HOST != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+          cache: pip
+      - run: pip install -r requirements.txt pytest
+      - run: python -m pytest -q
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/test
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Pull, rebuild and restart on the VPS
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ vars.VPS_HOST }}
+          username: ${{ vars.VPS_USER || 'deploy' }}
+          port: ${{ vars.VPS_SSH_PORT || 22 }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script_stop: true
+          script: |
+            set -e
+            cd /opt/new-here-api
+            git fetch --quiet origin main
+            git reset --hard origin/main
+            docker compose build api
+            docker compose up -d --remove-orphans
+            # Wait up to 60s for the new container to report healthy.
+            for i in $(seq 1 30); do
+              status=$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q api)")
+              [ "$status" = healthy ] && break
+              sleep 2
+            done
+            echo "api container: $status"
+            [ "$status" = healthy ]
+            docker image prune -f

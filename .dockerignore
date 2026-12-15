@@ -1,0 +1,16 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+tests
+frontend_reference
+migrations
+deploy
+README.md
+render.yaml
