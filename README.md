@@ -193,7 +193,12 @@ deploy key) and the script will reuse that checkout.
 2. As `deploy`, create `/opt/new-here-api/.env` from `.env.example`, fill in the
    same secrets Render uses, set `API_DOMAIN`, and `chmod 600 .env`.
    Use the Supabase **Session pooler** URI for `DATABASE_URL`.
-3. `cd /opt/new-here-api && docker compose up -d --build`
+3. If nothing else on the server uses ports 80/443:
+   `cd /opt/new-here-api && docker compose --profile proxy up -d --build`.
+   If another Caddy already serves them (as on the current VPS), run only the API,
+   `docker compose up -d --build api`, attach it to that Caddy's Docker network
+   with an untracked `compose.override.yaml`, and add a site block there:
+   `api.example.com { reverse_proxy <api-container>:8000 }`, then `caddy reload`.
 4. `curl https://api.yourdomain.com/health` should return `{"status":"ok"}`.
    Logs: `docker compose logs -f api`.
 
@@ -201,12 +206,14 @@ If `GOOGLE_PLACES_API_KEY` is restricted by IP, add the VPS IP to it.
 
 **Deploy on push.** On your computer, make a key just for GitHub Actions:
 `ssh-keygen -t ed25519 -f gha_deploy -N ""`. Append `gha_deploy.pub` to
-`/home/deploy/.ssh/authorized_keys` on the VPS. In GitHub → Settings → Secrets
+`/home/deploy/.ssh/authorized_keys` on the VPS, locked to the deploy script so the
+key can do nothing else:
+`command="/opt/new-here-api/deploy/remote-deploy.sh",restrict ssh-ed25519 AAAA… gha-deploy`. In GitHub → Settings → Secrets
 and variables → Actions, add the secret `VPS_SSH_KEY` (contents of `gha_deploy`)
 and the variable `VPS_HOST` (the server IP or hostname). Optional variables:
 `VPS_USER` (default `deploy`) and `VPS_SSH_PORT` (default `22`). From then on
-every push to `main` runs the tests, then pulls, rebuilds and restarts the API on
-the VPS and waits for it to report healthy. The workflow is skipped until
+every push to `main` runs the tests, then `deploy/remote-deploy.sh` pulls,
+rebuilds and restarts only the API container on the VPS and waits for it to report healthy. The workflow is skipped until
 `VPS_HOST` is set.
 
 **Frontend.** Set `EXPO_PUBLIC_API_BASE_URL=https://api.yourdomain.com` in the

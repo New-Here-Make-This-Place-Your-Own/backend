@@ -38,20 +38,6 @@ jobs:
           username: ${{ vars.VPS_USER || 'deploy' }}
           port: ${{ vars.VPS_SSH_PORT || 22 }}
           key: ${{ secrets.VPS_SSH_KEY }}
-          script_stop: true
-          script: |
-            set -e
-            cd /opt/new-here-api
-            git fetch --quiet origin main
-            git reset --hard origin/main
-            docker compose build api
-            docker compose up -d --remove-orphans
-            # Wait up to 60s for the new container to report healthy.
-            for i in $(seq 1 30); do
-              status=$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q api)")
-              [ "$status" = healthy ] && break
-              sleep 2
-            done
-            echo "api container: $status"
-            [ "$status" = healthy ]
-            docker image prune -f
+          # The key is locked to deploy/remote-deploy.sh on the server, which
+          # ignores the command sent; "deploy" below is only a label.
+          script: deploy

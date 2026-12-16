@@ -1,6 +1,8 @@
-# Runs the API behind Caddy, which gets and renews the HTTPS certificate.
-# On the VPS: put secrets in .env (see .env.example), set API_DOMAIN, then
-#   docker compose up -d --build
+# Runs the API, optionally behind its own Caddy for HTTPS.
+# Server where another Caddy already owns ports 80/443 (the current VPS):
+#   docker compose up -d --build api      (and route to it from that Caddy)
+# Server with nothing else on 80/443:
+#   docker compose --profile proxy up -d --build
 services:
   api:
     build: .
@@ -15,6 +17,7 @@ services:
       options: { max-size: "10m", max-file: "5" }
 
   caddy:
+    profiles: [proxy]
     image: caddy:2-alpine
     restart: unless-stopped
     depends_on:
@@ -25,7 +28,7 @@ services:
       - "443:443"
       - "443:443/udp"
     environment:
-      API_DOMAIN: ${API_DOMAIN:?Set API_DOMAIN in .env, e.g. api.example.com}
+      API_DOMAIN: ${API_DOMAIN:-}  # required with --profile proxy
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
