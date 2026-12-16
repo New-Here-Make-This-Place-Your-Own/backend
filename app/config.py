@@ -32,7 +32,8 @@ class Settings(BaseSettings):
         "en.wikipedia.org", "fr.wikipedia.org", "wikidata.org"])
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:8081", "http://127.0.0.1:8081", "http://localhost:8082", "http://127.0.0.1:8082"])
 
-    model_config = SettingsConfigDict(env_file=_ENV_FILE, env_file_encoding="utf-8")
+    # extra="ignore": .env also holds deploy-only keys such as API_DOMAIN.
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, env_file_encoding="utf-8", extra="ignore")
 
 
 settings = Settings()

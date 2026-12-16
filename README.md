@@ -166,3 +166,56 @@ the IPv6-only direct host), `SUPABASE_PUBLISHABLE_KEY`, `OPENROUTER_API_KEY` and
 `EXPO_PUBLIC_API_BASE_URL` to the service's `https://….onrender.com` URL.
 Free services sleep after 15 idle minutes; the first request afterwards can take
 about a minute.
+
+## Deploying to a VPS (Docker + Caddy)
+
+The API runs in Docker behind [Caddy](https://caddyserver.com), which gets and
+renews a Let's Encrypt certificate for your domain automatically. The database
+stays on Supabase, so nothing is migrated.
+
+Files: `Dockerfile` (API image), `compose.yaml` (API + Caddy),
+`deploy/Caddyfile`, `deploy/setup-vps.sh` (one-time server setup) and
+`.github/workflows/deploy.yml` (deploy on push to `main`).
+
+**One-time server setup** (Ubuntu 22.04/24.04 or Debian 12, as root):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/New-Here-Make-This-Place-Your-Own/backend/main/deploy/setup-vps.sh | bash
+```
+
+This installs Docker, enables a firewall that allows only SSH, HTTP and HTTPS,
+creates a `deploy` user and clones the repo to `/opt/new-here-api`.
+If the repo is private, clone it yourself first (for example with a read-only
+deploy key) and the script will reuse that checkout.
+
+1. Point a DNS **A record** (e.g. `api.yourdomain.com`) at the VPS IP.
+   No domain? `<ip-with-dashes>.sslip.io` (e.g. `203-0-113-7.sslip.io`) works too.
+2. As `deploy`, create `/opt/new-here-api/.env` from `.env.example`, fill in the
+   same secrets Render uses, set `API_DOMAIN`, and `chmod 600 .env`.
+   Use the Supabase **Session pooler** URI for `DATABASE_URL`.
+3. If nothing else on the server uses ports 80/443:
+   `cd /opt/new-here-api && docker compose --profile proxy up -d --build`.
+   If another Caddy already serves them (as on the current VPS), run only the API,
+   `docker compose up -d --build api`, attach it to that Caddy's Docker network
+   with an untracked `compose.override.yaml`, and add a site block there:
+   `api.example.com { reverse_proxy <api-container>:8000 }`, then `caddy reload`.
+4. `curl https://api.yourdomain.com/health` should return `{"status":"ok"}`.
+   Logs: `docker compose logs -f api`.
+
+If `GOOGLE_PLACES_API_KEY` is restricted by IP, add the VPS IP to it.
+
+**Deploy on push.** On your computer, make a key just for GitHub Actions:
+`ssh-keygen -t ed25519 -f gha_deploy -N ""`. Append `gha_deploy.pub` to
+`/home/deploy/.ssh/authorized_keys` on the VPS, locked to the deploy script so the
+key can do nothing else:
+`command="/opt/new-here-api/deploy/remote-deploy.sh",restrict ssh-ed25519 AAAA… gha-deploy`. In GitHub → Settings → Secrets
+and variables → Actions, add the secret `VPS_SSH_KEY` (contents of `gha_deploy`)
+and the variable `VPS_HOST` (the server IP or hostname). Optional variables:
+`VPS_USER` (default `deploy`) and `VPS_SSH_PORT` (default `22`). From then on
+every push to `main` runs the tests, then `deploy/remote-deploy.sh` pulls,
+rebuilds and restarts only the API container on the VPS and waits for it to report healthy. The workflow is skipped until
+`VPS_HOST` is set.
+
+**Frontend.** Set `EXPO_PUBLIC_API_BASE_URL=https://api.yourdomain.com` in the
+frontend `.env` and rebuild the app; installed builds keep the old URL until
+they are rebuilt, so keep Render running until no one uses the old build.

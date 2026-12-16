@@ -1,0 +1,42 @@
+# Runs the API, optionally behind its own Caddy for HTTPS.
+# Server where another Caddy already owns ports 80/443 (the current VPS):
+#   docker compose up -d --build api      (and route to it from that Caddy)
+# Server with nothing else on 80/443:
+#   docker compose --profile proxy up -d --build
+services:
+  api:
+    build: .
+    image: new-here-api:latest
+    restart: unless-stopped
+    env_file: .env
+    # Only Caddy can reach the API; nothing is published on the host.
+    expose:
+      - "8000"
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+  caddy:
+    profiles: [proxy]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      API_DOMAIN: ${API_DOMAIN:-}  # required with --profile proxy
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+volumes:
+  caddy_data:
+  caddy_config:
